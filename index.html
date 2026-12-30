@@ -157,9 +157,9 @@ button:focus-visible, input:focus-visible{outline:2px solid var(--gold); outline
 .revealed .r-sub .lv.m .v{color:var(--ink)}
 .revealed .r-vat .lv.m .v{color:var(--ink2)}
 .vnote{color:var(--ink2); opacity:.7}
-.r-total{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:8px}
+.r-total{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:13px}
 .r-total-label{font-size:17px; font-weight:900; letter-spacing:.14em}
-.r-total-price{position:relative; display:inline-block; font-size:26px; font-weight:900; letter-spacing:.01em; font-variant-numeric:tabular-nums; line-height:1.05; padding:2px 4px; min-width:148px; text-align:right}
+.r-total-price{position:relative; display:inline-block; font-size:26px; font-weight:900; letter-spacing:.01em; font-variant-numeric:tabular-nums; line-height:1.05; padding:2px 4px; min-width:148px; text-align:right; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none}
 #rActual{display:inline-block; filter:blur(8px); opacity:.30; transition:filter .45s ease, opacity .45s ease, color .3s ease}
 .revealed #rActual{filter:none; opacity:1; color:#0c6b3b}
 .scratching #rActual{filter:none !important; opacity:1 !important; color:#1d6a3d !important}
@@ -170,7 +170,7 @@ button:focus-visible, input:focus-visible{outline:2px solid var(--gold); outline
   transform-origin:left center; transition:transform .5s cubic-bezier(.55,-.15,.35,1.25), opacity .32s ease .12s;}
 .revealed .r-mask{transform:translateX(112%) rotate(7deg); opacity:0}
 .scratching .r-mask{opacity:0 !important; transition:opacity .1s}
-.r-note{font-size:10px; color:var(--ink2); margin-top:6px; letter-spacing:.02em; line-height:1.4; text-align:center}
+.r-note{font-size:10px; color:var(--ink2); margin-top:11px; letter-spacing:.02em; line-height:1.4; text-align:center}
 .r-pay{margin-top:7px; border-top:1px dashed var(--rule); padding-top:6px; font-size:9.5px; letter-spacing:.06em; color:var(--ink2);
   display:flex; flex-direction:column; gap:2px; text-align:center; line-height:1.45}
 .r-foot{display:flex; align-items:center; gap:10px; margin:8px 0 5px}
@@ -180,8 +180,8 @@ button:focus-visible, input:focus-visible{outline:2px solid var(--gold); outline
   background:repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 4px, var(--ink) 4px 5px, transparent 5px 8px, var(--ink) 8px 11px, transparent 11px 13px, var(--ink) 13px 14px, transparent 14px 17px);}
 .r-thanks{text-align:center; font-size:9.5px; letter-spacing:.22em; color:var(--ink2)}
 
-/* ---------- foil scratch (v1.1) ---------- */
-#foilCanvas{display:block; -webkit-user-select:none; user-select:none}
+/* ---------- foil scratch (v1.1.1 iOS touch) ---------- */
+#foilCanvas{display:block; touch-action:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-user-drag:none}
 @keyframes foilPop{
   0%{opacity:1; transform:scale(1) rotate(0deg); filter:blur(0)}
   100%{opacity:0; transform:scale(1.22) rotate(2.5deg); filter:blur(3px)}
@@ -746,8 +746,25 @@ var AUD = (function(){
   var noiseBuf = null, crackleBuf = null;
   var unlocked = false, musicOn = false, schedT = null, nextT = 0, chordIdx = 0;
   var crackleSrc = null, scrSrc = null, scrGain = null, scrLfo = null;
-  var muted = false;
+  var muted = false, silentPrimed = false;
   try{ muted = localStorage.getItem("therealbill_mute") === "1"; }catch(e){}
+
+  /* iOS 17+ Safari: route Web Audio as "playback" so the hardware silent switch does not mute the game */
+  function setAudioSession(){
+    try{ if(navigator.audioSession) navigator.audioSession.type = "playback"; }catch(e){}
+  }
+  setAudioSession();
+
+  /* iOS Safari unlock: play one silent 1-sample buffer from inside the user gesture */
+  function primeSilent(){
+    if(silentPrimed || !ctx) return;
+    try{
+      var b = ctx.createBuffer(1, 1, ctx.sampleRate);
+      var s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination);
+      s.start(0);
+      silentPrimed = true;
+    }catch(e){}
+  }
 
   var CHORDS = [
     [53, 57, 60, 64],        /* Fmaj7  */
@@ -765,6 +782,7 @@ var AUD = (function(){
     if(!Ctx) return null;
     try{
       ctx = new Ctx();
+      setAudioSession();
       master = ctx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ctx.destination);
       musicBus = ctx.createGain(); musicBus.gain.value = 0.001;
       var lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1400; lp.Q.value = 0.3;
@@ -775,7 +793,7 @@ var AUD = (function(){
       lp.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(wet); wet.connect(musicBus);
       musicBus.connect(master);
       pianoOut = lp;
-      sfxBus = ctx.createGain(); sfxBus.gain.value = 1; sfxBus.connect(master);
+      sfxBus = ctx.createGain(); sfxBus.gain.value = 1.5; sfxBus.connect(master);
 
       noiseBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 2), ctx.sampleRate);
       var d = noiseBuf.getChannelData(0), i;
@@ -836,7 +854,7 @@ var AUD = (function(){
     var t = ctx.currentTime;
     musicBus.gain.cancelScheduledValues(t);
     musicBus.gain.setValueAtTime(0.0001, t);
-    musicBus.gain.exponentialRampToValueAtTime(0.42, t + 2.2);
+    musicBus.gain.exponentialRampToValueAtTime(0.72, t + 2.2);
     nextT = t + 0.2; chordIdx = 0;
     if(crackleBuf && !crackleSrc){
       crackleSrc = ctx.createBufferSource(); crackleSrc.buffer = crackleBuf; crackleSrc.loop = true;
@@ -860,10 +878,12 @@ var AUD = (function(){
     }
   }
   function unlock(){
+    setAudioSession();
     if(!ensure()) return;
-    if(ctx.state === "suspended"){ try{ ctx.resume(); }catch(e){} }
+    if(ctx.state !== "running"){ try{ ctx.resume(); }catch(e){} }
+    primeSilent();
     unlocked = true;
-    if(!muted) startMusic();
+    if(!muted && !musicOn) startMusic();
   }
   function setMuted(m){
     muted = !!m;
@@ -878,6 +898,7 @@ var AUD = (function(){
 
   function sfx(kind){
     if(muted || !ctx) return;
+    try{ if(ctx.state !== "running") ctx.resume(); }catch(e){}
     try{
       var t = ctx.currentTime;
       if(kind === "tick"){
@@ -945,12 +966,13 @@ var AUD = (function(){
   function scratchStart(){
     if(muted || !ctx || scrSrc) return;
     try{
+      if(ctx.state !== "running") ctx.resume();
       var t = ctx.currentTime;
       scrSrc = ctx.createBufferSource(); scrSrc.buffer = noiseBuf; scrSrc.loop = true;
       var bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 2300; bp.Q.value = 0.7;
       scrGain = ctx.createGain();
       scrGain.gain.setValueAtTime(0.0001, t);
-      scrGain.gain.linearRampToValueAtTime(0.1, t + 0.04);
+      scrGain.gain.linearRampToValueAtTime(0.13, t + 0.04);
       scrLfo = ctx.createOscillator(); scrLfo.type = "sine"; scrLfo.frequency.value = 11;
       var lg = ctx.createGain(); lg.gain.value = 240;
       scrLfo.connect(lg); lg.connect(bp.frequency);
@@ -972,7 +994,10 @@ var AUD = (function(){
   return {
     unlock: unlock, setMuted: setMuted, isMuted: function(){ return muted; },
     sfx: sfx, scratchStart: scratchStart, scratchStop: scratchStop,
-    info: function(){ return { ctx: !!ctx, state: ctx ? ctx.state : null, unlocked: unlocked, musicOn: musicOn, muted: muted }; }
+    info: function(){ return { ctx: !!ctx, state: ctx ? ctx.state : null, unlocked: unlocked, musicOn: musicOn, muted: muted,
+      primed: silentPrimed,
+      audioSession: (function(){ try{ return navigator.audioSession ? navigator.audioSession.type : null; }catch(e){ return null; } })(),
+      gains: { master: master ? master.gain.value : null, sfxBus: sfxBus ? sfxBus.gain.value : null, musicBus: musicBus ? musicBus.gain.value : null } }; }
   };
 })();
 
@@ -987,11 +1012,12 @@ function updateMuteUi(){
 }
 function firstGesture(){
   AUD.unlock();
-  window.removeEventListener("pointerdown", firstGesture, true);
-  window.removeEventListener("keydown", firstGesture, true);
 }
-window.addEventListener("pointerdown", firstGesture, true);
-window.addEventListener("keydown", firstGesture, true);
+/* v1.1.1: keep these listeners alive — re-resume whenever iOS suspends the context again */
+document.addEventListener("touchstart", firstGesture, {passive: true, capture: true});
+document.addEventListener("pointerdown", firstGesture, {passive: true, capture: true});
+document.addEventListener("click", firstGesture, {passive: true, capture: true});
+document.addEventListener("keydown", firstGesture, {passive: true, capture: true});
 
 /* ============================================================
    state
@@ -1154,16 +1180,58 @@ function loadQuestion(){
 /* ============================================================
    FOIL SCRATCH-OFF — canvas coating over the TOTAL cell
    ============================================================ */
+/* v1.1.1 — iOS touch hotfix: big invisible hit area, 1.8x eraser brush, window-level tracking, 38% threshold */
+var FOIL_HIT_PAD = 18;                       /* transparent touch margin around the visible foil (CSS px) */
+var FOIL_VIS_PAD_X = 8, FOIL_VIS_PAD_Y = 8;  /* visible foil overhang around the TOTAL price cell (was 6 / 5) */
+var FOIL_THRESHOLD = 0.38;                   /* auto-reveal at 38% scratched (was 0.55) */
+var FOIL_BRUSH_DOWN = 16;                    /* erase radius on touch-down (CSS px; was 9) */
+var FOIL_BRUSH_MIN = 13.5, FOIL_BRUSH_RND = 4.5; /* along-stroke radius 13.5–18 CSS px (was 7.5–10) */
+var FOIL_STEP = 5;                           /* stroke interpolation step (CSS px; was 3.5) */
+
 var foil = { cv:null, ctx:null, dust:null, dctx:null, particles:[], raf:0, frac:0,
-             down:false, lastX:0, lastY:0, lastCheck:0, cleared:false, dpr:1, W:0, H:0 };
+             down:false, src:null, touchId:null, pointerId:null, lastX:0, lastY:0, lastCheck:0,
+             cleared:false, dpr:1, W:0, H:0, ox:0, oy:0, iw:0, ih:0 };
+var foilWinOn = false;
+function addFoilWinListeners(){
+  if(foilWinOn) return;
+  foilWinOn = true;
+  window.addEventListener("pointermove", onFoilMove, {passive:false});
+  window.addEventListener("pointerup", onFoilUp, true);
+  window.addEventListener("pointercancel", onFoilUp, true);
+  window.addEventListener("touchmove", onFoilTouchMove, {passive:false});
+  window.addEventListener("touchend", onFoilTouchEnd, true);
+  window.addEventListener("touchcancel", onFoilTouchEnd, true);
+}
+function removeFoilWinListeners(){
+  if(!foilWinOn) return;
+  foilWinOn = false;
+  window.removeEventListener("pointermove", onFoilMove);
+  window.removeEventListener("pointerup", onFoilUp, true);
+  window.removeEventListener("pointercancel", onFoilUp, true);
+  window.removeEventListener("touchmove", onFoilTouchMove);
+  window.removeEventListener("touchend", onFoilTouchEnd, true);
+  window.removeEventListener("touchcancel", onFoilTouchEnd, true);
+}
+function roundRectPath(g, x, y, w, h, r){
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.lineTo(x + w - r, y); g.arcTo(x + w, y, x + w, y + r, r);
+  g.lineTo(x + w, y + h - r); g.arcTo(x + w, y + h, x + w - r, y + h, r);
+  g.lineTo(x + r, y + h); g.arcTo(x, y + h, x, y + h - r, r);
+  g.lineTo(x, y + r); g.arcTo(x, y, x + r, y, r);
+  g.closePath();
+}
 
 function cleanupFoil(){
+  removeFoilWinListeners();
   if(foil.raf){ cancelAnimationFrame(foil.raf); foil.raf = 0; }
   if(foil.cv && foil.cv.parentNode) foil.cv.parentNode.removeChild(foil.cv);
   var dc = document.getElementById("dustCanvas");
   if(dc && dc.parentNode) dc.parentNode.removeChild(dc);
   foil.cv = null; foil.ctx = null; foil.dust = null; foil.dctx = null; foil.particles = [];
-  foil.down = false; foil.cleared = false; foil.frac = 0;
+  foil.down = false; foil.src = null; foil.touchId = null; foil.pointerId = null;
+  foil.cleared = false; foil.frac = 0;
 }
 
 function paintFoil(g, W, H, dpr){
@@ -1211,22 +1279,38 @@ function startScratch(){
   if(!cell){ reveal(); return; }
   var rect = cell.getBoundingClientRect();
   var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-  var padX = 6, padY = 5;
-  var cssW = Math.round(rect.width + padX * 2), cssH = Math.round(rect.height + padY * 2);
+  var hit = FOIL_HIT_PAD;
+  var visW = Math.round(rect.width + FOIL_VIS_PAD_X * 2);
+  var visH = Math.round(rect.height + FOIL_VIS_PAD_Y * 2);
+  var cssW = visW + hit * 2, cssH = visH + hit * 2;
   var cv = document.createElement("canvas");
   cv.id = "foilCanvas";
   cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
-  cv.style.position = "absolute"; cv.style.left = (-padX) + "px"; cv.style.top = (-padY) + "px";
+  cv.style.position = "absolute";
+  cv.style.left = (-(FOIL_VIS_PAD_X + hit)) + "px";
+  cv.style.top = (-(FOIL_VIS_PAD_Y + hit)) + "px";
   cv.style.width = cssW + "px"; cv.style.height = cssH + "px";
-  cv.style.borderRadius = "6px"; cv.style.touchAction = "none"; cv.style.cursor = "crosshair";
+  cv.style.borderRadius = (6 + hit) + "px";
+  cv.style.touchAction = "none"; cv.style.cursor = "crosshair";
   cv.style.zIndex = "5"; cv.style.userSelect = "none"; cv.style.webkitUserSelect = "none";
+  cv.style.webkitTouchCallout = "none"; cv.style.webkitUserDrag = "none";
   cv.setAttribute("role", "img");
   cv.setAttribute("aria-label", "Silver foil — scratch or tap SKIP to reveal the total");
   cell.appendChild(cv);
   var g = cv.getContext("2d", {willReadFrequently:true});
-  paintFoil(g, cv.width, cv.height, dpr);
+  /* the visible foil is painted only inside the inner rectangle; the hit pad around it stays transparent */
+  var ox = Math.round(hit * dpr), oy = Math.round(hit * dpr);
+  var iw = cv.width - ox * 2, ih = cv.height - oy * 2;
+  g.save();
+  roundRectPath(g, ox, oy, iw, ih, 6 * dpr);
+  g.clip();
+  g.translate(ox, oy);
+  paintFoil(g, iw, ih, dpr);
+  g.restore();
   foil.cv = cv; foil.ctx = g; foil.dpr = dpr; foil.W = cv.width; foil.H = cv.height;
-  foil.frac = 0; foil.cleared = false; foil.down = false; foil.lastCheck = 0; foil.particles = [];
+  foil.ox = ox; foil.oy = oy; foil.iw = iw; foil.ih = ih;
+  foil.frac = 0; foil.cleared = false; foil.down = false; foil.src = null;
+  foil.touchId = null; foil.pointerId = null; foil.lastCheck = 0; foil.particles = [];
 
   var stage = document.querySelector(".stage");
   var st = stage.getBoundingClientRect();
@@ -1239,14 +1323,16 @@ function startScratch(){
   foil.dust = dc; foil.dctx = dc.getContext("2d");
 
   cv.addEventListener("pointerdown", onFoilDown);
-  cv.addEventListener("pointermove", onFoilMove);
-  cv.addEventListener("pointerup", onFoilUp);
-  cv.addEventListener("pointercancel", onFoilUp);
+  cv.addEventListener("touchstart", onFoilTouchStart, {passive:false});
+  /* move/up live on window so a finger that slides off the foil (or out of the hit pad) keeps scratching */
+  addFoilWinListeners();
 }
 
-function foilPos(ev){
+function foilPosXY(cx, cy){
   var r = foil.cv.getBoundingClientRect();
-  return { x: (ev.clientX - r.left) * foil.dpr, y: (ev.clientY - r.top) * foil.dpr };
+  var x = (cx - r.left) * foil.dpr - foil.ox;
+  var y = (cy - r.top) * foil.dpr - foil.oy;
+  return { x: Math.max(0, Math.min(foil.iw, x)), y: Math.max(0, Math.min(foil.ih, y)) };
 }
 
 function eraseAt(x, y, r){
@@ -1317,8 +1403,11 @@ function scratchFraction(){
   var d;
   try{ d = foil.ctx.getImageData(0, 0, foil.W, foil.H).data; }catch(e){ return 1; }
   var step = 4, total = 0, clear = 0, x, y, idx;
-  for(y = 0; y < foil.H; y += step){
-    for(x = 0; x < foil.W; x += step){
+  /* only the visible foil rectangle counts — the transparent touch margin is ignored */
+  var x0 = Math.max(0, Math.round(foil.ox)), y0 = Math.max(0, Math.round(foil.oy));
+  var x1 = Math.min(foil.W, Math.round(foil.ox + foil.iw)), y1 = Math.min(foil.H, Math.round(foil.oy + foil.ih));
+  for(y = y0; y < y1; y += step){
+    for(x = x0; x < x1; x += step){
       idx = (y * foil.W + x) * 4 + 3;
       total++;
       if(d[idx] < 110) clear++;
@@ -1331,49 +1420,98 @@ function updateScratchFraction(){
   foil.lastCheck = (window.performance && performance.now) ? performance.now() : Date.now();
   if(!foil.ctx || foil.cleared) return;
   foil.frac = scratchFraction();
-  if(foil.frac >= 0.55) clearFoil();
+  if(foil.frac >= FOIL_THRESHOLD) clearFoil();
 }
 
-function onFoilDown(ev){
-  if(!foil.cv || foil.cleared) return;
-  ev.preventDefault();
-  foil.down = true;
-  try{ if(foil.cv.setPointerCapture) foil.cv.setPointerCapture(ev.pointerId); }catch(e){}
-  var p = foilPos(ev);
+function beginStroke(cx, cy, src){
+  foil.down = true; foil.src = src;
+  var p = foilPosXY(cx, cy);
   foil.lastX = p.x; foil.lastY = p.y;
-  eraseAt(p.x, p.y, 9 * foil.dpr);
-  spawnDust(ev.clientX, ev.clientY, 5, 0.8);
+  eraseAt(p.x, p.y, FOIL_BRUSH_DOWN * foil.dpr);
+  spawnDust(cx, cy, 6, 0.8);
   AUD.scratchStart();
   updateScratchFraction();
 }
-function onFoilMove(ev){
-  if(!foil.cv || !foil.down || foil.cleared) return;
-  ev.preventDefault();
-  var p = foilPos(ev);
+function moveStroke(cx, cy){
+  if(!foil.cv || !foil.ctx || foil.cleared) return;
+  var p = foilPosXY(cx, cy);
   var dx = p.x - foil.lastX, dy = p.y - foil.lastY;
   var dist = Math.sqrt(dx * dx + dy * dy);
-  var stepLen = 3.5 * foil.dpr;
+  if(dist < 0.5) return;
+  var stepLen = FOIL_STEP * foil.dpr;
   var steps = Math.max(1, Math.ceil(dist / stepLen));
   for(var i = 1; i <= steps; i++){
     var t = i / steps;
-    eraseAt(foil.lastX + dx * t, foil.lastY + dy * t, (7.5 + Math.random() * 2.5) * foil.dpr);
+    eraseAt(foil.lastX + dx * t, foil.lastY + dy * t, (FOIL_BRUSH_MIN + Math.random() * FOIL_BRUSH_RND) * foil.dpr);
   }
   foil.lastX = p.x; foil.lastY = p.y;
-  if(dist > 1) spawnDust(ev.clientX, ev.clientY, Math.min(6, 2 + Math.floor(dist / (8 * foil.dpr))), 1);
+  spawnDust(cx, cy, Math.min(6, 2 + Math.floor(dist / (8 * foil.dpr))), 1);
   var now = (window.performance && performance.now) ? performance.now() : Date.now();
   if(now - foil.lastCheck > 70) updateScratchFraction();
 }
-function onFoilUp(){
+function endStroke(){
   if(!foil.down) return;
-  foil.down = false;
+  foil.down = false; foil.src = null; foil.touchId = null; foil.pointerId = null;
   AUD.scratchStop();
   updateScratchFraction();
+}
+
+/* ---- pointer events (mouse / pen / touch on browsers that deliver them) ---- */
+function onFoilDown(ev){
+  if(!foil.cv || foil.cleared) return;
+  if(foil.down) return;                       /* touch path already owns this stroke — no double scratch */
+  if(ev.pointerType === "mouse" && ev.button > 0) return;
+  if(ev.cancelable) ev.preventDefault();
+  foil.pointerId = (ev.pointerId != null) ? ev.pointerId : null;
+  beginStroke(ev.clientX, ev.clientY, "pointer");
+  try{ if(foil.cv.setPointerCapture && ev.pointerId != null) foil.cv.setPointerCapture(ev.pointerId); }catch(e){}
+}
+function onFoilMove(ev){
+  if(!foil.cv || !foil.down || foil.cleared || foil.src !== "pointer") return;
+  if(foil.pointerId != null && ev.pointerId != null && ev.pointerId !== foil.pointerId) return;
+  if(ev.cancelable) ev.preventDefault();
+  moveStroke(ev.clientX, ev.clientY);
+}
+function onFoilUp(ev){
+  if(foil.src !== "pointer") return;
+  if(foil.pointerId != null && ev.pointerId != null && ev.pointerId !== foil.pointerId) return;
+  endStroke();
+}
+
+/* ---- touch events (iOS Safari safety net: passive:false + preventDefault stops the page from scrolling) ---- */
+function touchById(list, id){
+  if(!list) return null;
+  for(var i = 0; i < list.length; i++) if(list[i].identifier === id) return list[i];
+  return null;
+}
+function onFoilTouchStart(ev){
+  if(!foil.cv || foil.cleared) return;
+  var t = ev.changedTouches && ev.changedTouches[0];
+  if(!t) return;
+  if(ev.cancelable) ev.preventDefault();       /* always stop iOS scroll / zoom / callout on the foil */
+  if(foil.down) return;                       /* pointer path (or a 2nd finger) already owns this stroke */
+  foil.touchId = t.identifier;
+  beginStroke(t.clientX, t.clientY, "touch");
+}
+function onFoilTouchMove(ev){
+  if(!foil.cv || !foil.down) return;           /* not scratching -> the page scrolls normally */
+  if(ev.cancelable) ev.preventDefault();       /* block page scroll while rubbing the foil */
+  if(foil.src !== "touch") return;            /* pointer events already drive this stroke */
+  var t = touchById(ev.changedTouches, foil.touchId) || touchById(ev.touches, foil.touchId);
+  if(!t) return;
+  moveStroke(t.clientX, t.clientY);
+}
+function onFoilTouchEnd(ev){
+  if(foil.src !== "touch") return;
+  if(!touchById(ev.changedTouches, foil.touchId)) return;
+  endStroke();
 }
 
 function clearFoil(){
   if(foil.cleared) return;
   foil.cleared = true;
-  foil.down = false;
+  foil.down = false; foil.src = null; foil.touchId = null; foil.pointerId = null;
+  removeFoilWinListeners();
   AUD.scratchStop();
   var cv = foil.cv;
   if(cv){
@@ -1801,7 +1939,16 @@ $("#plus").addEventListener("click", function(){
 $("#revealBtn").addEventListener("click", pressStamp);
 $("#skipBtn").addEventListener("click", function(){ if(S.phase === "scratch") clearFoil(); });
 $("#nextBtn").addEventListener("click", next);
-$("#muteBtn").addEventListener("click", function(){ AUD.setMuted(!AUD.isMuted()); updateMuteUi(); });
+$("#muteBtn").addEventListener("click", function(){
+  var willMute = !AUD.isMuted();
+  AUD.setMuted(willMute);
+  updateMuteUi();
+  if(!willMute){
+    /* turning sound ON: unlock immediately and play a short confirmation chime so the user hears it work */
+    AUD.unlock();
+    AUD.sfx("ding");
+  }
+});
 
 document.querySelectorAll("#ccy button").forEach(function(b){
   b.addEventListener("click", function(){
@@ -1873,6 +2020,12 @@ window.__realbill = {
   sliderToUsd: function(p){ var r = cur(); return r.lo * Math.pow(r.hi/r.lo, p/1000); },
   posForUsd: function(target){ var r = cur(); return Math.round(1000 * Math.log(target/r.lo) / Math.log(r.hi/r.lo)); },
   scratchFraction: function(){ return (foil.cv && foil.ctx) ? scratchFraction() : foil.frac; },
+  foilInfo: function(){ if(!foil.cv) return null; var r = foil.cv.getBoundingClientRect();
+    return { cssW: r.width, cssH: r.height, left: r.left, top: r.top, W: foil.W, H: foil.H,
+             ox: foil.ox, oy: foil.oy, iw: foil.iw, ih: foil.ih, dpr: foil.dpr,
+             visW: foil.iw / foil.dpr, visH: foil.ih / foil.dpr, hitPad: FOIL_HIT_PAD,
+             threshold: FOIL_THRESHOLD, brushDown: FOIL_BRUSH_DOWN, brushMin: FOIL_BRUSH_MIN, brushRnd: FOIL_BRUSH_RND,
+             down: foil.down, src: foil.src, frac: foil.frac }; },
   audio: function(){ return AUD.info(); },
   mute: function(m){ if(typeof m === "boolean"){ AUD.setMuted(m); updateMuteUi(); } return AUD.isMuted(); },
   bars: function(){
